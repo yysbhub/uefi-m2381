@@ -108,9 +108,10 @@ jobs:
         working-directory: unixnu
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_DEVICE: ${{ github.workspace }}/device
         run: |
-          ./unixnu -D "$GITHUB_WORKSPACE/device" defconfig m2381_defconfig
-          ./unixnu -D "$GITHUB_WORKSPACE/device" build firmware \
+          ./unixnu defconfig m2381_defconfig
+          ./unixnu build firmware \
             --uefi "$GITHUB_WORKSPACE/uefi" \
             --edk2 "$GITHUB_WORKSPACE/uefi/Mu_Basecore" \
             --target "$TARGET"
