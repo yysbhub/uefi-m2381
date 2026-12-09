@@ -85,8 +85,8 @@ jobs:
 
       - name: Initialize required submodules
         run: |
-          git -C unixnu submodule update --init --depth 1 drivers/DarwinBoot
-          git -C uefi submodule update --init --recursive --depth 1 Mu_Basecore
+          git -C unixnu submodule update --init drivers/DarwinBoot
+          git -C uefi submodule update --init --recursive Mu_Basecore
 
       - name: Install build dependencies
         run: |
