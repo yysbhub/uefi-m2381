@@ -1,0 +1,144 @@
+name: Build m2381 UEFI & boot.img
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Platforms/Meizu/**'
+      - 'BootShim/**'
+      - 'Resources/Configs/m2381.toml'
+      - 'Resources/MuPatches/**'
+      - 'Silicon/**'
+      - 'Binaries'
+      - 'Mu_Basecore'
+      - '.github/workflows/build-m2381.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Platforms/Meizu/**'
+      - 'BootShim/**'
+      - 'Resources/Configs/m2381.toml'
+      - 'Resources/MuPatches/**'
+      - 'Silicon/**'
+      - 'Binaries'
+      - 'Mu_Basecore'
+      - '.github/workflows/build-m2381.yml'
+  workflow_dispatch:
+    inputs:
+      unixnu_repository:
+        description: UniXNU repository as owner/name
+        required: true
+        default: yysbhub/ios-m2381-unixnu
+      unixnu_ref:
+        description: UniXNU repository ref
+        required: true
+        default: m2381
+      device_repository:
+        description: Device repository as owner/name
+        required: true
+        default: yysbhub/UniXNU-m2381
+      device_ref:
+        description: Device repository ref
+        required: true
+        default: main
+      target:
+        description: EDK II build target
+        type: choice
+        options:
+          - DEBUG
+          - RELEASE
+        default: DEBUG
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uefi-m2381-${{ github.ref }}-${{ inputs.target || 'DEBUG' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ inputs.target || 'DEBUG' }}
+    steps:
+      - name: Check out uefi-m2381
+        uses: actions/checkout@v4
+        with:
+          path: uefi
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.unixnu_repository || 'yysbhub/ios-m2381-unixnu' }}
+          ref: ${{ inputs.unixnu_ref || 'm2381' }}
+          path: unixnu
+          persist-credentials: false
+
+      - name: Check out device repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.device_repository || 'yysbhub/UniXNU-m2381' }}
+          ref: ${{ inputs.device_ref || 'main' }}
+          path: device
+
+      - name: Initialize required submodules
+        run: |
+          git -C unixnu submodule update --init --depth 1 drivers/DarwinBoot
+          git -C uefi submodule update --init --recursive --depth 1 Mu_Basecore
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential uuid-dev nasm clang lld llvm \
+            gcc-aarch64-linux-gnu device-tree-compiler python3 python3-pip git
+          LLVM_BIN=$(dirname "$(readlink -f "$(command -v lld-link)")")
+          echo "CLANG_BIN=${LLVM_BIN}/" >> "$GITHUB_ENV"
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          for tool in clang lld-link llvm-lib llvm-rc llvm-objcopy llvm-nm; do
+            ls -l "$LLVM_BIN/$tool"
+          done
+          "$LLVM_BIN/clang" --version | head -n 1
+          "$LLVM_BIN/lld-link" --version | head -n 1
+          nasm --version
+
+      - name: Build UEFI firmware (SILICIUM_UEFI.fd)
+        working-directory: unixnu
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./unixnu -D "$GITHUB_WORKSPACE/device" defconfig m2381_defconfig
+          ./unixnu -D "$GITHUB_WORKSPACE/device" build firmware \
+            --uefi "$GITHUB_WORKSPACE/uefi" \
+            --edk2 "$GITHUB_WORKSPACE/uefi/Mu_Basecore" \
+            --target "$TARGET"
+
+      - name: Package m2381 Android v4 boot.img
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out/m2381-boot"
+          python3 "$GITHUB_WORKSPACE/device/scripts/package-m2381-boot.py" \
+            --uefi "$GITHUB_WORKSPACE/uefi" \
+            --fd "$GITHUB_WORKSPACE/uefi/Build/m2381Pkg/${TARGET}_CLANGPDB/FV/SILICIUM_UEFI.fd" \
+            --out "$GITHUB_WORKSPACE/out/m2381-boot/boot.img"
+
+      - name: Upload UEFI & boot.img artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: m2381-uefi-bootimg-${{ env.TARGET }}
+          path: |
+            uefi/Build/m2381Pkg/${{ env.TARGET }}_CLANGPDB/FV/SILICIUM_UEFI.fd
+            out/m2381-boot/boot.img
+            out/m2381-boot/boot.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload firmware build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m2381-firmware-logs-${{ env.TARGET }}
+          path: unixnu/out/**/logs/*.log
+          if-no-files-found: warn
+          retention-days: 7
