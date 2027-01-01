@@ -28,8 +28,119 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
-#include <Protocol/EFIUsbDevice.h>
 #include <Protocol/SimpleTextOut.h>
+#include <Protocol/UsbIo.h>
+
+//
+// Local Qualcomm EFI_USB_DEVICE_PROTOCOL declarations (avoids EFIUsbEx.h
+// redefinition collisions with Mu_Basecore IndustryStandard/Usb.h).
+//
+extern EFI_GUID  gEfiUsbDeviceProtocolGuid;
+
+#define USBLOG_DESC_TYPE_DEVICE_QUALIFIER  0x06
+#define USBLOG_DESC_TYPE_SS_EP_COMPANION   0x30
+
+typedef enum {
+  UsbDeviceEventNoEvent = 0,
+  UsbDeviceEventDeviceStateChange,
+  UsbDeviceEventTransferNotification,
+  UsbDeviceEventOemEvent
+} USB_DEVICE_EVENT;
+
+typedef enum {
+  UsbDeviceTransferStatusActive = 0,
+  UsbDeviceTransferStatusCompleteOK,
+  UsbDeviceTransferStatusCancelled,
+  UsbDeviceTransferStatusCompleteError
+} USB_DEVICE_TRANSFER_STATUS;
+
+typedef enum {
+  UsbDeviceStateConnected = 0,
+  UsbDeviceStateDisconnected
+} USB_DEVICE_STATE;
+
+typedef struct {
+  USB_DEVICE_TRANSFER_STATUS  Status;
+  UINT8                       EndpointIndex;
+  UINTN                       BytesCompleted;
+  VOID                        *DataBuffer;
+} USB_DEVICE_TRANSFER_OUTCOME;
+
+typedef struct {
+  EFI_GUID  DataGuid;
+  UINTN     VersionNumber;
+  UINTN     Size;
+  VOID      *Context;
+} USB_DEVICE_OEM_DATA;
+
+typedef union {
+  USB_DEVICE_STATE             DeviceState;
+  USB_DEVICE_TRANSFER_OUTCOME  TransferOutcome;
+  USB_DEVICE_OEM_DATA          OemData;
+} USB_DEVICE_EVENT_DATA;
+
+#pragma pack(1)
+typedef struct {
+  UINT8   Length;
+  UINT8   DescriptorType;
+  UINT16  BcdUSB;
+  UINT8   DeviceClass;
+  UINT8   DeviceSubClass;
+  UINT8   DeviceProtocol;
+  UINT8   MaxPacketSize0;
+  UINT8   NumConfigurations;
+  UINT8   Reserved;
+} USBLOG_DEVICE_QUALIFIER_DESC;
+
+typedef struct {
+  UINT8   Length;
+  UINT8   DescriptorType;
+  UINT8   MaxBurst;
+  UINT8   Attributes;
+  UINT16  BytesPerInterval;
+} USBLOG_SS_EP_COMPANION_DESC;
+#pragma pack()
+
+typedef struct {
+  EFI_USB_DEVICE_DESCRIPTOR     *DeviceDescriptor;
+  VOID                          **Descriptors;
+  EFI_USB_DEVICE_DESCRIPTOR     *SSDeviceDescriptor;
+  VOID                          **SSDescriptors;
+  USBLOG_DEVICE_QUALIFIER_DESC  *DeviceQualifierDescriptor;
+  VOID                          *BinaryDeviceOjectStore;
+  UINT8                         StringDescriptorCount;
+  EFI_USB_STRING_DESCRIPTOR     **StringDescritors;
+} USB_DEVICE_DESCRIPTOR_SET;
+
+typedef EFI_STATUS (*USB_DEVICE_START) (
+  IN EFI_USB_DEVICE_DESCRIPTOR     *DeviceDescriptor,
+  IN VOID                          **Descriptors,
+  IN USBLOG_DEVICE_QUALIFIER_DESC  *DeviceQualifierDescriptor,
+  IN VOID                          *BinaryDeviceOjectStore,
+  IN UINT8                         StringDescriptorCount,
+  IN EFI_USB_STRING_DESCRIPTOR     **StringDescritors
+  );
+typedef EFI_STATUS (*USB_DEVICE_SEND) (IN UINT8 EndpointIndex, IN UINTN Size, IN VOID *Buffer);
+typedef EFI_STATUS (EFIAPI *USB_DEVICE_HANDLE_EVENT) (OUT USB_DEVICE_EVENT *Event, OUT UINTN *DataSize, OUT USB_DEVICE_EVENT_DATA *EventData);
+typedef EFI_STATUS (EFIAPI *USB_DEVICE_ALLOCATE_TRANSFER_BUFFER) (IN UINTN Size, OUT VOID **Buffer);
+typedef EFI_STATUS (EFIAPI *USB_DEVICE_FREE_TRANSFER_BUFFER) (IN VOID *Buffer);
+typedef EFI_STATUS (*USB_DEVICE_STOP) (VOID);
+typedef EFI_STATUS (*USB_DEVICE_ABORT_XFER) (IN UINT8 EndpointIndex);
+typedef EFI_STATUS (EFIAPI *USB_DEVICE_SET_ENDPOINT_STALL_STATE) (IN UINT8 EndpointIndex, IN BOOLEAN State);
+typedef EFI_STATUS (*USB_DEVICE_START_EX) (IN USB_DEVICE_DESCRIPTOR_SET *UsbDevDescSet);
+
+typedef struct {
+  UINTN                                 Revision;
+  USB_DEVICE_START                      Start;
+  USB_DEVICE_SEND                       Send;
+  USB_DEVICE_HANDLE_EVENT               HandleEvent;
+  USB_DEVICE_ALLOCATE_TRANSFER_BUFFER   AllocateTransferBuffer;
+  USB_DEVICE_FREE_TRANSFER_BUFFER       FreeTransferBuffer;
+  USB_DEVICE_STOP                       Stop;
+  USB_DEVICE_ABORT_XFER                 AbortXfer;
+  USB_DEVICE_SET_ENDPOINT_STALL_STATE   SetEndpointStallState;
+  USB_DEVICE_START_EX                   StartEx;
+} EFI_USB_DEVICE_PROTOCOL;
 
 // Qualcomm UsbDeviceDxe endpoint encoding (verified against m2381 UsbDeviceDxe):
 //   EndpointNum = EndpointIndex & 0x0F
@@ -67,12 +178,12 @@ typedef struct {
 } USB_LOG_HS_CONFIG;
 
 typedef struct {
-  EFI_USB_CONFIG_DESCRIPTOR                 Config;
-  EFI_USB_INTERFACE_DESCRIPTOR              Interface;
-  EFI_USB_ENDPOINT_DESCRIPTOR               EpIn;
-  EFI_USB_SS_ENDPOINT_COMPANION_DESCRIPTOR  EpInComp;
-  EFI_USB_ENDPOINT_DESCRIPTOR               EpOut;
-  EFI_USB_SS_ENDPOINT_COMPANION_DESCRIPTOR  EpOutComp;
+  EFI_USB_CONFIG_DESCRIPTOR     Config;
+  EFI_USB_INTERFACE_DESCRIPTOR  Interface;
+  EFI_USB_ENDPOINT_DESCRIPTOR   EpIn;
+  USBLOG_SS_EP_COMPANION_DESC   EpInComp;
+  EFI_USB_ENDPOINT_DESCRIPTOR   EpOut;
+  USBLOG_SS_EP_COMPANION_DESC   EpOutComp;
 } USB_LOG_SS_CONFIG;
 
 typedef struct {
@@ -187,8 +298,8 @@ STATIC USB_LOG_SS_CONFIG  mSsConfig = {
     0
   },
   {
-    sizeof (EFI_USB_SS_ENDPOINT_COMPANION_DESCRIPTOR),
-    USB_DESC_TYPE_SS_ENDPOINT_COMPANION,
+    sizeof (USBLOG_SS_EP_COMPANION_DESC),
+    USBLOG_DESC_TYPE_SS_EP_COMPANION,
     0,          // MaxBurst = 0 (1 packet/burst)
     0,
     0
@@ -202,17 +313,17 @@ STATIC USB_LOG_SS_CONFIG  mSsConfig = {
     0
   },
   {
-    sizeof (EFI_USB_SS_ENDPOINT_COMPANION_DESCRIPTOR),
-    USB_DESC_TYPE_SS_ENDPOINT_COMPANION,
+    sizeof (USBLOG_SS_EP_COMPANION_DESC),
+    USBLOG_DESC_TYPE_SS_EP_COMPANION,
     0,
     0,
     0
   }
 };
 
-STATIC EFI_USB_DEVICE_QUALIFIER_DESCRIPTOR  mDevQualifier = {
-  sizeof (EFI_USB_DEVICE_QUALIFIER_DESCRIPTOR),
-  USB_DESC_TYPE_DEVICE_QUALIFIER,
+STATIC USBLOG_DEVICE_QUALIFIER_DESC  mDevQualifier = {
+  sizeof (USBLOG_DEVICE_QUALIFIER_DESC),
+  USBLOG_DESC_TYPE_DEVICE_QUALIFIER,
   0x0200,
   0xFF,
   0xFF,
