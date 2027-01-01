@@ -24,4 +24,22 @@ typedef struct {
   EFI_PHYSICAL_ADDRESS  Base;
 } FB_HANDOFF;
 
+//
+// Shared circular log buffer in the unused tail of "Display Reserved"
+// (1 MiB below the end of the 43 MiB region, well clear of active pixels
+// and FB_HANDOFF). SEC zeroes Display Reserved at boot, so every module's
+// FrameBufferSerialPortLib and UsbLogDxe share a single continuous UEFI log.
+//
+#define FB_LOG_RING_MAGIC    0x31474F4C  // "LOG1"
+#define FB_LOG_RING_OFFSET   0x00100000  // 1 MiB before end of Display Reserved
+#define FB_LOG_RING_DATA_SZ  (512 * 1024 - 16)
+
+typedef struct {
+  UINT32  Magic;
+  UINT32  WritePos;
+  UINT32  TotalBytes;
+  UINT32  Reserved;
+  UINT8   Data[FB_LOG_RING_DATA_SZ];
+} FB_LOG_RING;
+
 #endif /* _FRAME_BUFFER_HANDOFF_H_ */

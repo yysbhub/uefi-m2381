@@ -1,0 +1,55 @@
+## @file
+#  UsbLogDxe: Fastboot-protocol USB UEFI log server for Meizu 20 Classic (m2381).
+#
+#  Exposes the shared UEFI debug & console log ring over Qualcomm's
+#  EFI_USB_DEVICE_PROTOCOL using standard Android fastboot bulk descriptors
+#  (VID 0x18D1 / PID 0xD00D, interface FF/42/03), so stock fastboot clients
+#  can read live UEFI / UniXNU / DarwinBoot logs without custom host drivers:
+#
+#    fastboot oem log          - stream full UEFI log ring
+#    fastboot oem tail         - stream last 8 KiB of UEFI log ring
+#    fastboot oem clear        - reset log ring cursor
+#    fastboot reboot-bootloader - reboot straight to Meizu ABL fastboot
+#    fastboot reboot           - cold reboot
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010019
+  BASE_NAME                      = UsbLogDxe
+  FILE_GUID                      = 7C4F8A92-2381-4E5B-9A1D-6C2E8F0B4D11
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UsbLogDxeEntry
+
+[Sources]
+  UsbLogDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  QcomPkg/QcomPkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  MemoryAllocationLib
+  MemoryMapHelperLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Protocols]
+  gEfiUsbDeviceProtocolGuid      ## CONSUMES
+
+[Guids]
+  gEfiEventExitBootServicesGuid  ## CONSUMES
+  gEfiEventReadyToBootGuid       ## CONSUMES
+
+[Depex]
+  gEfiUsbDeviceProtocolGuid

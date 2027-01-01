@@ -92,7 +92,11 @@
   # UniXNU boot manager + XNU loader, and the board drivers they need.
   UniXNUPkg/Application/UniXNU/UniXNU.inf
   UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
-  DarwinBootPkg/Driver/DarwinBoot.inf
+  DarwinBootPkg/Driver/DarwinBoot.inf {
+    <LibraryClasses>
+      NULL|MdeModulePkg/Library/LzmaCustomDecompressLib/LzmaCustomDecompressLib.inf
+  }
+  m2381Pkg/Drivers/UsbLogDxe/UsbLogDxe.inf
 
 [LibraryClasses]
   UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf

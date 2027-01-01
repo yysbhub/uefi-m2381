@@ -293,6 +293,51 @@ LoadGeometry (
   }
 }
 
+STATIC
+VOID
+AppendLogRing (
+  IN EFI_PHYSICAL_ADDRESS  FbBase,
+  IN UINT64                FbLength,
+  IN CONST UINT8           *Buffer,
+  IN UINTN                 NumberOfBytes)
+{
+  volatile FB_LOG_RING  *Ring;
+  UINT32                Pos;
+  UINT32                Total;
+
+  if (FbLength < FB_LOG_RING_OFFSET + 0x00B00000ULL) {
+    return;
+  }
+
+  Ring = (volatile FB_LOG_RING *)(UINTN)(FbBase + FbLength - FB_LOG_RING_OFFSET);
+  if (Ring->Magic != FB_LOG_RING_MAGIC) {
+    Ring->WritePos   = 0;
+    Ring->TotalBytes = 0;
+    Ring->Reserved   = 0;
+    Ring->Magic      = FB_LOG_RING_MAGIC;
+  }
+
+  Pos   = Ring->WritePos;
+  Total = Ring->TotalBytes;
+  if (Pos >= FB_LOG_RING_DATA_SZ) {
+    Pos = 0;
+  }
+
+  for (UINTN i = 0; i < NumberOfBytes; i++) {
+    Ring->Data[Pos] = Buffer[i];
+    Pos++;
+    if (Pos >= FB_LOG_RING_DATA_SZ) {
+      Pos = 0;
+    }
+    if (Total != MAX_UINT32) {
+      Total++;
+    }
+  }
+
+  Ring->WritePos   = Pos;
+  Ring->TotalBytes = Total;
+}
+
 UINTN
 EFIAPI
 SerialPortWrite (
@@ -319,6 +364,9 @@ SerialPortWrite (
   if (InterruptState) {
     ArmDisableInterrupts ();
   }
+
+  // Mirror all DEBUG/SerialPort bytes into shared Display Reserved log ring
+  AppendLogRing (FbBase, FbLength, Buffer, NumberOfBytes);
 
   // Write Debug Message to Frame Buffer
   for (UINTN i = 0; i < NumberOfBytes; i++) {
